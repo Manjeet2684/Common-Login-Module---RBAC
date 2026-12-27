@@ -76,18 +76,14 @@ class JwtServiceTest {
 
 	@Test
 	void expiredToken_isRejected() {
-		JwtProperties shortLived = new JwtProperties();
-		shortLived.setSecret("dGVzdC1qd3Qtc2VjcmV0LWtleS1mb3ItY29tbW9uLWxvZ2luLW1vZHVsZS10ZXN0cw==");
-		shortLived.setExpirationMs(1L);
-		shortLived.setIssuer("common-login-module-test");
-		JwtService shortLivedService = new JwtService(shortLived);
+		byte[] bytes = Base64.getDecoder().decode("dGVzdC1qd3Qtc2VjcmV0LWtleS1mb3ItY29tbW9uLWxvZ2luLW1vZHVsZS10ZXN0cw==");
+		String token = Jwts.builder().subject("alice").issuer("common-login-module-test")
+				.expiration(new Date(System.currentTimeMillis() - 60000))
+				.signWith(Keys.hmacShaKeyFor(bytes)).compact();
 
-		String token = shortLivedService.generateToken(sampleUser);
-
-		assertThatThrownBy(() -> {
-			Thread.sleep(20L);
-			shortLivedService.extractUsername(token);
-		}).isInstanceOf(ExpiredJwtException.class);
+		assertThatThrownBy(() -> jwtService.extractUsername(token)).isInstanceOf(ExpiredJwtException.class);
+		assertThat(jwtService.isTokenExpired(token)).isTrue();
+		assertThat(jwtService.isTokenValid(token, sampleUser)).isFalse();
 	}
 
 	@Test

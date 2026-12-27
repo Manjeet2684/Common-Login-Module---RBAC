@@ -83,6 +83,8 @@ Before starting the application, set these environment variables. Choose your ow
 
 The bootstrap operation never promotes an existing normal account or resets a password. With a persistent database, turn bootstrap off after provisioning. For the in-memory demo, provisioning is required again after restart.
 
+**Upgrading from the original repository:** the old version automatically created demo accounts and permitted clients to choose privileged roles. Upgrading does not silently delete or demote existing accounts; if you have used a persistent database, review existing ADMIN/MODERATOR memberships and remove or rotate any old demo credentials before deploying. Generate a fresh Base64 signing secret, especially if a previous key was ever committed or shared. Do not reuse a raw-text key.
+
 ### Example API requests (PowerShell)
 
 ```powershell
@@ -116,7 +118,7 @@ Response conventions: 201 registration; 200 login/read/update; 400 invalid input
 
 Windows: `.\mvnw.cmd -B -ntp clean verify`.
 
-The test suite uses isolated, in-memory H2 databases and test-only accounts. It covers registration/login, role and ownership boundaries, forbidden public privilege assignment, signed token validation, disabled users with existing tokens, malformed input, secure startup and explicit admin provisioning.
+The test suite uses isolated, in-memory H2 databases and test-only accounts. It covers registration/login, role and ownership boundaries, forbidden public privilege assignment, signed token validation, disabled users with existing tokens, malformed input, concurrent duplicate signup, secure startup, and explicit admin provisioning including safe handling of existing accounts.
 
 CI runs these tests, packages the application, builds a non-root runtime container, and exercises the running container with a disposable HTTP smoke test. No real credentials are stored in workflows.
 

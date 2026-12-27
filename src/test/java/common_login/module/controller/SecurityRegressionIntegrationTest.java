@@ -7,6 +7,11 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
 import common_login.module.config.TestAccounts;
 import common_login.module.domain.User;
 import common_login.module.repository.UserRepository;
@@ -124,6 +129,33 @@ class SecurityRegressionIntegrationTest {
 		mvc.perform(put("/api/users/" + adminId + "/roles").header("Authorization", "Bearer " + admin)
 				.contentType(MediaType.APPLICATION_JSON).content("{\"roles\":[\"USER\"]}"))
 				.andExpect(status().isForbidden());
+	}
+
+	@Test
+	void concurrentDuplicateRegistrationCreatesOnlyOneAccount() throws Exception {
+		String body = """
+				{"username":"duplicate-race","email":"race@example.invalid","password":"SafePassword123!"}
+				""";
+		var pool = Executors.newFixedThreadPool(2);
+		var start = new CountDownLatch(1);
+		try {
+			java.util.concurrent.Callable<Integer> register = () -> {
+				start.await();
+				return mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
+						.content(body)).andReturn().getResponse().getStatus();
+			};
+			var first = pool.submit(register);
+			var second = pool.submit(register);
+			start.countDown();
+			var replies = List.of(first.get(20, TimeUnit.SECONDS), second.get(20, TimeUnit.SECONDS));
+			assertThat(replies.stream().filter(code -> code == 201).count()).isEqualTo(1);
+			assertThat(replies.stream().allMatch(code -> code == 201 || code == 400 || code == 409)).isTrue();
+			assertThat(repository.findAll().stream().filter(user -> user.getUsername().equals("duplicate-race")).count())
+					.isEqualTo(1);
+		}
+		finally {
+			pool.shutdownNow();
+		}
 	}
 
 	@Test
