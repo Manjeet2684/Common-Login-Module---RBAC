@@ -3,16 +3,21 @@ package common_login.module.controller;
 import java.util.List;
 import java.util.Map;
 
+import jakarta.validation.Valid;
+
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import common_login.module.domain.User;
 import common_login.module.dto.UserResponse;
+import common_login.module.dto.RoleUpdateRequest;
 import common_login.module.exception.BadRequestException;
 import common_login.module.service.AuthService;
 
@@ -39,6 +44,13 @@ public class UserController {
 			throw new BadRequestException("Authenticated principal is required");
 		}
 		return ResponseEntity.ok(authService.getUserById(id));
+	}
+
+	@PutMapping("/users/{id}/roles")
+	@PreAuthorize("hasRole('ADMIN')")
+	public ResponseEntity<UserResponse> updateRoles(@PathVariable Long id,
+			@Valid @RequestBody RoleUpdateRequest request) {
+		return ResponseEntity.ok(authService.updateRoles(id, request.roles()));
 	}
 
 	@GetMapping("/admin/dashboard")

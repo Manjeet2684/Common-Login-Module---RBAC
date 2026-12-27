@@ -1,0 +1,157 @@
+package common_login.module.controller;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import common_login.module.config.TestAccounts;
+import common_login.module.domain.User;
+import common_login.module.repository.UserRepository;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@Import(TestAccounts.class)
+class SecurityRegressionIntegrationTest {
+
+	@Autowired MockMvc mvc;
+	@Autowired JsonMapper mapper;
+	@Autowired UserRepository repository;
+
+	@Test
+	void anonymousRegistrationCannotGrantPrivilegedRoles() throws Exception {
+		for (String role : new String[] {"ADMIN", "MODERATOR"}) {
+			String name = "attempt-" + role.toLowerCase();
+			mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
+					.content("""
+							{"username":"%s","email":"%s@example.invalid","password":"SafePassword123!","roles":["USER","%s"]}
+							""".formatted(name, name, role)))
+					.andExpect(status().isBadRequest());
+			assertThat(repository.existsByUsername(name)).isFalse();
+		}
+	}
+
+	@Test
+	void unknownRoleAndMalformedJsonReturnBadRequest() throws Exception {
+		mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"username":"invalidrole","email":"invalid@example.invalid","password":"SafePassword123!","roles":["SUPERUSER"]}
+						""")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.status").value(400));
+		mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON).content("{"))
+				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.status").value(400));
+	}
+
+	@Test
+	void passwordByteLimitEnforcedBeforeHashing() throws Exception {
+		String password = "é".repeat(37);
+		mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"username":"longpassword","email":"long@example.invalid","password":"%s"}
+						""".formatted(password)))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.status").value(400));
+		assertThat(repository.existsByUsername("longpassword")).isFalse();
+		mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"username":"admin","password":"%s"}
+						""".formatted(password))).andExpect(status().isUnauthorized());
+	}
+
+	@Test
+	void disabledUserCannotReuseIssuedTokenOrLogIn() throws Exception {
+		JsonNode registered = register("disabled-user");
+		String token = registered.get("accessToken").asString();
+		User user = repository.findByUsername("disabled-user").orElseThrow();
+		user.setEnabled(false);
+		repository.saveAndFlush(user);
+
+		mvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + token))
+				.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.status").value(401));
+		mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"username":"disabled-user","password":"SafePassword123!"}
+						""")).andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.message").value("Invalid username or password"));
+	}
+
+	@Test
+	void onlyAdministratorCanGrantOrRevokeModeratorAndExistingTokenUsesCurrentRoles() throws Exception {
+		JsonNode registered = register("role-target");
+		long id = registered.get("userId").asLong();
+		String token = registered.get("accessToken").asString();
+		String admin = login("admin", "Admin@12345");
+		String moderator = login("moderator", "Mod@12345");
+		String route = "/api/users/" + id + "/roles";
+		String moderatorBody = "{\"roles\":[\"MODERATOR\"]}";
+
+		mvc.perform(get("/api/moderator/reports").header("Authorization", "Bearer " + token))
+				.andExpect(status().isForbidden());
+		mvc.perform(put(route).contentType(MediaType.APPLICATION_JSON).content(moderatorBody))
+				.andExpect(status().isUnauthorized());
+		for (String deniedToken : new String[] { token, moderator }) {
+			mvc.perform(put(route).header("Authorization", "Bearer " + deniedToken)
+					.contentType(MediaType.APPLICATION_JSON).content(moderatorBody))
+					.andExpect(status().isForbidden());
+		}
+		mvc.perform(put(route).header("Authorization", "Bearer " + admin)
+				.contentType(MediaType.APPLICATION_JSON).content("{\"roles\":[\"ADMIN\"]}"))
+				.andExpect(status().isBadRequest());
+		mvc.perform(put(route).header("Authorization", "Bearer " + admin)
+				.contentType(MediaType.APPLICATION_JSON).content(moderatorBody))
+				.andExpect(status().isOk());
+		mvc.perform(get("/api/moderator/reports").header("Authorization", "Bearer " + token))
+				.andExpect(status().isOk());
+		mvc.perform(get("/api/admin/dashboard").header("Authorization", "Bearer " + token))
+				.andExpect(status().isForbidden());
+		mvc.perform(put(route).header("Authorization", "Bearer " + admin)
+				.contentType(MediaType.APPLICATION_JSON).content("{\"roles\":[\"USER\"]}"))
+				.andExpect(status().isOk());
+		mvc.perform(get("/api/moderator/reports").header("Authorization", "Bearer " + token))
+				.andExpect(status().isForbidden());
+
+		long adminId = repository.findByUsername("admin").orElseThrow().getId();
+		mvc.perform(put("/api/users/" + adminId + "/roles").header("Authorization", "Bearer " + admin)
+				.contentType(MediaType.APPLICATION_JSON).content("{\"roles\":[\"USER\"]}"))
+				.andExpect(status().isForbidden());
+	}
+
+	@Test
+	void invalidTokenIsUnauthorizedAndUserResponseNeverIncludesPassword() throws Exception {
+		mvc.perform(get("/api/auth/me").header("Authorization", "Bearer invalid.token.value"))
+				.andExpect(status().isUnauthorized());
+		String token = register("profile-safe").get("accessToken").asString();
+		mvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + token))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.password").doesNotExist());
+		assertThat(repository.findByUsername("profile-safe").orElseThrow().getPassword())
+				.isNotEqualTo("SafePassword123!");
+	}
+
+	private JsonNode register(String name) throws Exception {
+		var response = mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"username":"%s","email":"%s@example.invalid","password":"SafePassword123!"}
+						""".formatted(name, name)))
+				.andExpect(status().isCreated()).andReturn().getResponse();
+		return mapper.readTree(response.getContentAsString());
+	}
+
+	private String login(String username, String password) throws Exception {
+		var response = mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"username":"%s","password":"%s"}
+						""".formatted(username, password)))
+				.andExpect(status().isOk()).andReturn().getResponse();
+		return mapper.readTree(response.getContentAsString()).get("accessToken").asString();
+	}
+}

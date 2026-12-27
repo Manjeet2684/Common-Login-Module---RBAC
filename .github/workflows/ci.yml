@@ -1,0 +1,43 @@
+name: RBAC CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Compile, test and package
+        run: ./mvnw -B -ntp clean verify
+      - name: Build runtime image
+        run: docker build -t common-login-rbac:ci .
+      - name: Test real container over HTTP
+        shell: bash
+        run: |
+          set -euo pipefail
+          export APP_JWT_SECRET="$(openssl rand -base64 32)"
+          export APP_BOOTSTRAP_ADMIN_ENABLED=true
+          export APP_BOOTSTRAP_ADMIN_USERNAME=ci-owner
+          export APP_BOOTSTRAP_ADMIN_EMAIL=ci-owner@example.invalid
+          export APP_BOOTSTRAP_ADMIN_PASSWORD="$(openssl rand -hex 24)"
+          trap 'docker logs rbac-ci 2>/dev/null || true; docker rm -f rbac-ci 2>/dev/null || true' EXIT
+          docker run -d --name rbac-ci -p 127.0.0.1:18080:8080 \
+            -e APP_JWT_SECRET -e APP_BOOTSTRAP_ADMIN_ENABLED -e APP_BOOTSTRAP_ADMIN_USERNAME \
+            -e APP_BOOTSTRAP_ADMIN_EMAIL -e APP_BOOTSTRAP_ADMIN_PASSWORD common-login-rbac:ci
+          python3 scripts/smoke-test.py http://127.0.0.1:18080
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-reports
+          path: target/surefire-reports/*.xml
+          if-no-files-found: ignore

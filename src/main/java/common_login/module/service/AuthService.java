@@ -1,10 +1,14 @@
 package common_login.module.service;
 
+import java.nio.charset.StandardCharsets;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -43,6 +47,13 @@ public class AuthService {
 
 	@Transactional
 	public AuthResponse register(RegisterRequest request) {
+		// Public registration must never grant privileged roles.
+		if (request.roles() != null && request.roles().stream().anyMatch(role -> role != Role.USER)) {
+			throw new BadRequestException("Public registration supports only the USER role");
+		}
+		if (request.password().getBytes(StandardCharsets.UTF_8).length > 72) {
+			throw new BadRequestException("Password must not exceed 72 UTF-8 bytes");
+		}
 		if (userRepository.existsByUsername(request.username())) {
 			throw new BadRequestException("Username is already taken");
 		}
@@ -54,9 +65,9 @@ public class AuthService {
 		user.setUsername(request.username());
 		user.setEmail(request.email());
 		user.setPassword(passwordEncoder.encode(request.password()));
-		user.setRoles(resolveRoles(request.roles()));
+		user.setRoles(EnumSet.of(Role.USER));
 
-		User saved = userRepository.save(user);
+		User saved = userRepository.saveAndFlush(user);
 		String token = jwtService.generateToken(saved);
 		return AuthResponse.of(
 				token,
@@ -69,6 +80,9 @@ public class AuthService {
 
 	@Transactional(readOnly = true)
 	public AuthResponse login(LoginRequest request) {
+		if (request.password().getBytes(StandardCharsets.UTF_8).length > 72) {
+			throw new BadCredentialsException("Invalid username or password");
+		}
 		Authentication authentication = authenticationManager.authenticate(
 				new UsernamePasswordAuthenticationToken(request.username(), request.password()));
 
@@ -102,10 +116,25 @@ public class AuthService {
 				.orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + id));
 	}
 
-	private Set<Role> resolveRoles(Set<Role> requestedRoles) {
-		if (requestedRoles == null || requestedRoles.isEmpty()) {
-			return EnumSet.of(Role.USER);
+	/**
+	 * Only an administrator can grant or revoke MODERATOR. ADMIN is provisioned
+	 * out of band; this endpoint cannot create or modify an administrator.
+	 */
+	@Transactional
+	@PreAuthorize("hasRole('ADMIN')")
+	public UserResponse updateRoles(Long id, Set<Role> requestedRoles) {
+		if (requestedRoles == null || requestedRoles.isEmpty()
+				|| requestedRoles.stream().anyMatch(role -> role == null || role == Role.ADMIN)) {
+			throw new BadRequestException("Roles must contain USER or MODERATOR, never ADMIN");
 		}
-		return EnumSet.copyOf(requestedRoles);
+		User user = userRepository.findById(id)
+				.orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + id));
+		if (user.getRoles().contains(Role.ADMIN)) {
+			throw new AccessDeniedException("Administrator roles cannot be changed through this API");
+		}
+		EnumSet<Role> roles = EnumSet.of(Role.USER);
+		roles.addAll(requestedRoles);
+		user.setRoles(roles);
+		return UserResponse.from(userRepository.saveAndFlush(user));
 	}
 }

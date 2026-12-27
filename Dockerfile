@@ -1,0 +1,7 @@
+# Build the jar first with ./mvnw -B -ntp clean verify.
+FROM eclipse-temurin:17-jre
+WORKDIR /app
+COPY target/module-0.0.1-SNAPSHOT.jar /app/app.jar
+USER 10001:10001
+EXPOSE 8080
+ENTRYPOINT ["java", "-jar", "/app/app.jar"]

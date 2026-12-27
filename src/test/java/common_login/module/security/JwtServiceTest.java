@@ -4,7 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.EnumSet;
-import java.util.Set;
+import java.util.Date;
+import java.util.Base64;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -13,6 +14,9 @@ import common_login.module.config.JwtProperties;
 import common_login.module.domain.Role;
 import common_login.module.domain.User;
 import io.jsonwebtoken.ExpiredJwtException;
+import io.jsonwebtoken.JwtException;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
 import io.jsonwebtoken.security.SignatureException;
 
 class JwtServiceTest {
@@ -62,7 +66,9 @@ class JwtServiceTest {
 	@Test
 	void parseClaims_rejectsTamperedToken() {
 		String token = jwtService.generateToken(sampleUser);
-		String tampered = token.substring(0, token.length() - 4) + "xxxx";
+		int signatureStart = token.lastIndexOf('.') + 1;
+		char replacement = token.charAt(signatureStart) == 'A' ? 'B' : 'A';
+		String tampered = token.substring(0, signatureStart) + replacement + token.substring(signatureStart + 1);
 
 		assertThatThrownBy(() -> jwtService.extractUsername(tampered))
 				.isInstanceOf(SignatureException.class);
@@ -85,7 +91,45 @@ class JwtServiceTest {
 	}
 
 	@Test
+	void signedTokenWithoutExpirationIsRejected() {
+		byte[] bytes = Base64.getDecoder().decode("dGVzdC1qd3Qtc2VjcmV0LWtleS1mb3ItY29tbW9uLWxvZ2luLW1vZHVsZS10ZXN0cw==");
+		String token = Jwts.builder().subject("alice").issuer("common-login-module-test")
+				.signWith(Keys.hmacShaKeyFor(bytes)).compact();
+		assertThatThrownBy(() -> jwtService.extractUsername(token)).isInstanceOf(JwtException.class);
+		assertThat(jwtService.isTokenValid(token, sampleUser)).isFalse();
+	}
+
+	@Test
+	void differentIssuerIsRejected() {
+		byte[] bytes = Base64.getDecoder().decode("dGVzdC1qd3Qtc2VjcmV0LWtleS1mb3ItY29tbW9uLWxvZ2luLW1vZHVsZS10ZXN0cw==");
+		String token = Jwts.builder().subject("alice").issuer("another-service")
+				.expiration(new Date(System.currentTimeMillis() + 60000))
+				.signWith(Keys.hmacShaKeyFor(bytes)).compact();
+		assertThat(jwtService.isTokenValid(token, sampleUser)).isFalse();
+	}
+
+	@Test
+	void strictKeyConfigurationRejectsMissingMalformedAndWeakSecret() {
+		for (String secret : new String[] {null, "", "not-base64!", "c2hvcnQ="}) {
+			JwtProperties properties = new JwtProperties();
+			properties.setSecret(secret);
+			assertThatThrownBy(() -> new JwtService(properties)).isInstanceOf(IllegalArgumentException.class);
+		}
+	}
+
+	@Test
+	void disabledUserCannotAuthenticateWithOtherwiseValidToken() {
+		String token = jwtService.generateToken(sampleUser);
+		sampleUser.setEnabled(false);
+		assertThat(jwtService.isTokenValid(token, sampleUser)).isFalse();
+	}
+
+	@Test
 	void extractRoles_returnsEmptyWhenClaimMissing() {
-		assertThat(jwtService.extractRoles(jwtService.generateToken(sampleUser))).isInstanceOf(Set.class);
+		byte[] bytes = Base64.getDecoder().decode("dGVzdC1qd3Qtc2VjcmV0LWtleS1mb3ItY29tbW9uLWxvZ2luLW1vZHVsZS10ZXN0cw==");
+		String token = Jwts.builder().subject("alice").issuer("common-login-module-test")
+				.expiration(new Date(System.currentTimeMillis() + 60000))
+				.signWith(Keys.hmacShaKeyFor(bytes)).compact();
+		assertThat(jwtService.extractRoles(token)).isEmpty();
 	}
 }
