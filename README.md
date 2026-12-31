@@ -130,7 +130,7 @@ Response conventions: 201 registration; 200 login/read/update; 400 invalid input
 
 ## Tests
 
-**Recorded verification:** [GitHub Actions run 52966395047](https://github.com/Manjeet2684/Common-Login-Module---RBAC/actions/runs/52966130799) on commit `66813fe` passed 42 tests (zero failures, errors or skips), Java 17 compilation, packaging, resolved runtime dependency inventory, container build and real HTTP smoke checks. This includes account-recreation, legacy-token, test-data-source, concurrent-role-update and disposable restart compatibility regressions. Results apply to the tested implementation, not a production-security guarantee.
+**Recorded verification:** [GitHub Actions run 53029817780](https://github.com/Manjeet2684/Common-Login-Module---RBAC/actions/runs/52966130799) on commit `e64cb94` passed 45 tests (zero failures, errors or skips), Java 17 compilation, packaging, resolved runtime dependency inventory, container build and real HTTP smoke checks. This includes account-recreation, legacy-token, test-data-source, concurrent-role-update disposable restart compatibility, and HTTP error-contract regressions. The new method/media tests reproduced two erroneous HTTP 500 responses on [baseline run 53029670448](https://github.com/Manjeet2684/Common-Login-Module---RBAC/actions/runs/53029670448); the corrected API returns 405 and 415, and the 406 negotiation check passes without attempting a JSON error response. Results apply to the tested implementation, not a production-security guarantee.
 
 ```bash
 ./mvnw -B -ntp clean verify
