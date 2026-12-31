@@ -130,7 +130,7 @@ Response conventions: 201 registration; 200 login/read/update; 400 invalid input
 
 ## Tests
 
-**Recorded verification:** [GitHub Actions run 52081004621](https://github.com/Manjeet2684/Common-Login-Module---RBAC/actions/runs/52081004621) on hardening commit `8112e6b` passed 36 tests, packaging, container build and HTTP smoke checks. That result applies to that specific commit, not a promise of future security or test results.
+**Recorded verification:** [GitHub Actions run 52956478693](https://github.com/Manjeet2684/Common-Login-Module---RBAC/actions/runs/52956478693) on commit `52226d2` passed 40 tests (zero failures, errors or skips), Java 17 compilation, packaging, container build and real HTTP smoke checks. This includes new recreated-account, legacy-token and test-data-source regressions. The result applies to that specific implementation, not a guarantee of production security.
 
 ```bash
 ./mvnw -B -ntp clean verify
@@ -168,7 +168,7 @@ Pass the optional bootstrap variables as additional `-e VARIABLE_NAME` flags if 
 
 ## Security boundaries and limitations
 
-**Release gate:** PR #1 remains under review. Do not deploy or merge based on the earlier CI result alone; account lifecycle, database isolation, dependency review and concurrent role updates need further verification.
+**Release gate:** PR #1 remains under review. Targeted account-recreation and JDBC-override regressions passed, but do not deploy or merge from CI alone. A persistent-database migration review, concurrent role-update tests, dependency review, deployment-specific account lifecycle controls and operator approval remain necessary.
 
 - Use HTTPS outside local development, a strong secret stored in a secret manager, database backups and managed schema migrations before real deployment.
 - Default H2 storage is intentionally ephemeral; tests do not claim PostgreSQL/MySQL compatibility.
