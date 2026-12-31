@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.EnumSet;
@@ -60,6 +61,32 @@ class SecurityRegressionIntegrationTest {
 						""")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.status").value(400));
 		mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON).content("{"))
 				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.status").value(400));
+	}
+
+	@Test
+	void wrongHttpMethodReturns405WithAllowHeader() throws Exception {
+		String token = register("method-error").get("accessToken").asString();
+		mvc.perform(post("/api/auth/me").header("Authorization", "Bearer " + token)
+				.accept(MediaType.APPLICATION_JSON))
+				.andExpect(status().isMethodNotAllowed())
+				.andExpect(header().exists("Allow"))
+				.andExpect(jsonPath("$.status").value(405));
+	}
+
+	@Test
+	void unsupportedRequestMediaTypeReturns415() throws Exception {
+		mvc.perform(post("/api/auth/login").contentType(MediaType.TEXT_PLAIN)
+				.accept(MediaType.APPLICATION_JSON).content("invalid"))
+				.andExpect(status().isUnsupportedMediaType())
+				.andExpect(jsonPath("$.status").value(415));
+	}
+
+	@Test
+	void unsupportedResponseMediaTypeReturns406() throws Exception {
+		String token = register("accept-error").get("accessToken").asString();
+		mvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + token)
+				.accept(MediaType.IMAGE_PNG))
+				.andExpect(status().isNotAcceptable());
 	}
 
 	@Test
