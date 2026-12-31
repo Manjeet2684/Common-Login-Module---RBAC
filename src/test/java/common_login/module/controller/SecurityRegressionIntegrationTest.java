@@ -8,12 +8,14 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.util.EnumSet;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import common_login.module.config.TestAccounts;
+import common_login.module.domain.Role;
 import common_login.module.domain.User;
 import common_login.module.repository.UserRepository;
 import org.junit.jupiter.api.Test;
@@ -22,6 +24,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -34,6 +37,7 @@ class SecurityRegressionIntegrationTest {
 	@Autowired MockMvc mvc;
 	@Autowired JsonMapper mapper;
 	@Autowired UserRepository repository;
+	@Autowired JdbcTemplate jdbc;
 
 	@Test
 	void anonymousRegistrationCannotGrantPrivilegedRoles() throws Exception {
@@ -146,6 +150,65 @@ class SecurityRegressionIntegrationTest {
 		mvc.perform(put("/api/users/" + adminId + "/roles").header("Authorization", "Bearer " + admin)
 				.contentType(MediaType.APPLICATION_JSON).content("{\"roles\":[\"USER\"]}"))
 				.andExpect(status().isForbidden());
+	}
+
+	@Test
+	void concurrentGrantAndRevokeLeaveCoherentRolesAndAllowSubsequentRevocation() throws Exception {
+		JsonNode registered = register("concurrent-role-target");
+		long id = registered.get("userId").asLong();
+		String token = registered.get("accessToken").asString();
+		String admin = login("admin", "Admin@12345");
+		String route = "/api/users/" + id + "/roles";
+		String grant = "{\"roles\":[\"MODERATOR\"]}";
+		String revoke = "{\"roles\":[\"USER\"]}";
+		var pool = Executors.newFixedThreadPool(2);
+		try {
+			for (int round = 0; round < 8; round++) {
+				// Exercise both initial states. Concurrent whole-set PUTs may be
+				// serialized in either order, but neither may corrupt the role set.
+				mvc.perform(put(route).header("Authorization", "Bearer " + admin)
+						.contentType(MediaType.APPLICATION_JSON).content(round % 2 == 0 ? grant : revoke))
+						.andExpect(status().isOk());
+				var ready = new CountDownLatch(2);
+				var start = new CountDownLatch(1);
+				var first = pool.submit(() -> {
+					ready.countDown();
+					assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
+					return mvc.perform(put(route).header("Authorization", "Bearer " + admin)
+							.contentType(MediaType.APPLICATION_JSON).content(grant))
+							.andReturn().getResponse();
+				});
+				var second = pool.submit(() -> {
+					ready.countDown();
+					assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
+					return mvc.perform(put(route).header("Authorization", "Bearer " + admin)
+							.contentType(MediaType.APPLICATION_JSON).content(revoke))
+							.andReturn().getResponse();
+				});
+				assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+				start.countDown();
+				var granted = first.get(20, TimeUnit.SECONDS);
+				var revoked = second.get(20, TimeUnit.SECONDS);
+				assertThat(granted.getStatus()).as("grant round %s", round).isEqualTo(200);
+				assertThat(revoked.getStatus()).as("revoke round %s", round).isEqualTo(200);
+				var current = repository.findById(id).orElseThrow().getRoles();
+				assertThat(current).contains(Role.USER).doesNotContain(Role.ADMIN);
+				assertThat(current.equals(EnumSet.of(Role.USER))
+						|| current.equals(EnumSet.of(Role.USER, Role.MODERATOR))).isTrue();
+				assertThat(jdbc.queryForObject("select count(*) from user_roles where user_id = ?", Long.class, id))
+						.isEqualTo((long) current.size());
+				assertThat(jdbc.queryForObject("select count(distinct role) from user_roles where user_id = ?", Long.class, id))
+						.isEqualTo((long) current.size());
+			}
+			mvc.perform(put(route).header("Authorization", "Bearer " + admin)
+					.contentType(MediaType.APPLICATION_JSON).content(revoke)).andExpect(status().isOk());
+			mvc.perform(get("/api/moderator/reports").header("Authorization", "Bearer " + token))
+					.andExpect(status().isForbidden());
+			assertThat(repository.findById(id).orElseThrow().getRoles()).containsExactly(Role.USER);
+		}
+		finally {
+			pool.shutdownNow();
+		}
 	}
 
 	@Test

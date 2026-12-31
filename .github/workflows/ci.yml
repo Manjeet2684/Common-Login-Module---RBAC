@@ -18,6 +18,8 @@ jobs:
           cache: maven
       - name: Compile, test and package
         run: ./mvnw -B -ntp clean verify
+      - name: List resolved runtime dependencies
+        run: ./mvnw -B -ntp dependency:tree -Dscope=runtime
       - name: Build runtime image
         run: docker build -t common-login-rbac:ci .
       - name: Test real container over HTTP
