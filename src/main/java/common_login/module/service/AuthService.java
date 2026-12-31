@@ -127,7 +127,8 @@ public class AuthService {
 				|| requestedRoles.stream().anyMatch(role -> role == null || role == Role.ADMIN)) {
 			throw new BadRequestException("Roles must contain USER or MODERATOR, never ADMIN");
 		}
-		User user = userRepository.findById(id)
+		// The transaction holds the user row lock until the role collection write commits.
+		User user = userRepository.findByIdForRoleUpdate(id)
 				.orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + id));
 		if (user.getRoles().contains(Role.ADMIN)) {
 			throw new AccessDeniedException("Administrator roles cannot be changed through this API");
