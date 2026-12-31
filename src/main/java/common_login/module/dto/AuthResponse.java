@@ -15,6 +15,6 @@ public record AuthResponse(
 
 	public static AuthResponse of(String token, Long expiresInMs, Long userId, String username, String email,
 			Set<Role> roles) {
-		return new AuthResponse(token, "Bearer", expiresInMs, userId, username, email, roles);
+		return new AuthResponse(token, "Bearer", expiresInMs, userId, username, email, Set.copyOf(roles));
 	}
 }

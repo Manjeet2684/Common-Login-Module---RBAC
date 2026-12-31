@@ -20,7 +20,7 @@ public record UserResponse(
 				user.getUsername(),
 				user.getEmail(),
 				user.isEnabled(),
-				user.getRoles(),
+				Set.copyOf(user.getRoles()),
 				user.getCreatedAt());
 	}
 }
