@@ -9,6 +9,7 @@ import java.util.Base64;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 
 import common_login.module.config.JwtProperties;
 import common_login.module.domain.Role;
@@ -33,6 +34,7 @@ class JwtServiceTest {
 		jwtService = new JwtService(properties);
 
 		sampleUser = new User();
+		sampleUser.setId(1L);
 		sampleUser.setUsername("alice");
 		sampleUser.setEmail("alice@example.com");
 		sampleUser.setPassword("encoded");
@@ -61,6 +63,32 @@ class JwtServiceTest {
 		other.setRoles(EnumSet.of(Role.USER));
 
 		assertThat(jwtService.isTokenValid(token, other)).isFalse();
+	}
+
+	@Test
+	void sameUsernameAndNumericIdWithNewCredentialCannotReuseOldToken() {
+		var encoder = new BCryptPasswordEncoder();
+		sampleUser.setPassword(encoder.encode("SamePassword123!"));
+		String oldToken = jwtService.generateToken(sampleUser);
+
+		User recreated = new User();
+		recreated.setId(sampleUser.getId());
+		recreated.setUsername(sampleUser.getUsername());
+		recreated.setEmail(sampleUser.getEmail());
+		recreated.setPassword(encoder.encode("SamePassword123!"));
+		recreated.setRoles(EnumSet.of(Role.USER));
+		assertThat(jwtService.isTokenValid(oldToken, sampleUser)).isTrue();
+		assertThat(jwtService.isTokenValid(oldToken, recreated)).isFalse();
+		assertThat(jwtService.isTokenValid(jwtService.generateToken(recreated), recreated)).isTrue();
+	}
+
+	@Test
+	void legacySignedTokenWithoutBindingCannotAuthenticate() {
+		byte[] bytes = Base64.getDecoder().decode("dGVzdC1qd3Qtc2VjcmV0LWtleS1mb3ItY29tbW9uLWxvZ2luLW1vZHVsZS10ZXN0cw==");
+		String token = Jwts.builder().subject("alice").issuer("common-login-module-test")
+				.expiration(new Date(System.currentTimeMillis() + 60000))
+				.signWith(Keys.hmacShaKeyFor(bytes)).compact();
+		assertThat(jwtService.isTokenValid(token, sampleUser)).isFalse();
 	}
 
 	@Test

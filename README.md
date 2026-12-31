@@ -40,7 +40,7 @@ The diagram is based on the implemented Spring Security filter, controllers, ser
 ### Request lifecycle
 
 1. **Register or log in:** registration accepts only `USER`; login authenticates against the stored BCrypt hash. Each successful request returns a signed, expiring bearer token.
-2. **Call a protected endpoint:** the filter verifies the token and loads the current account by username. Disabled accounts cannot authenticate.
+2. **Call a protected endpoint:** the filter verifies the token, loads the current account by username and checks an account binding derived from its current credential. Disabled accounts, stale tokens from recreated accounts and legacy tokens without the binding cannot authenticate. The credential hash itself is never included in the JWT.
 3. **Authorize:** Spring Security uses fresh database authorities and method-level access rules, including ownership checks. JWT role claims are informational, not the authorization source.
 4. **Change a role:** an administrator can grant or revoke `MODERATOR` on a non-admin account. The next authenticated request uses the updated roles, including requests carrying an existing token.
 
@@ -101,7 +101,7 @@ Before starting the application, set these environment variables. Choose your ow
 
 The bootstrap operation never promotes an existing normal account or resets a password. With a persistent database, turn bootstrap off after provisioning. For the in-memory demo, provisioning is required again after restart.
 
-**Upgrading from the original repository:** the old version automatically created demo accounts and permitted clients to choose privileged roles. Upgrading does not silently delete or demote existing accounts; if you have used a persistent database, review existing ADMIN/MODERATOR memberships and remove or rotate any old demo credentials before deploying. Generate a fresh Base64 signing secret, especially if a previous key was ever committed or shared. Do not reuse a raw-text key.
+**Upgrading from the original repository:** the old version automatically created demo accounts and permitted clients to choose privileged roles. Upgrading does not silently delete or demote existing accounts; if you have used a persistent database, review existing ADMIN/MODERATOR memberships and remove or rotate any old demo credentials before deploying. Generate a fresh Base64 signing secret, especially if a previous key was ever committed or shared. Legacy access tokens without an account binding are rejected; users must log in again. Do not reuse a raw-text key.
 
 ### Example API requests (PowerShell)
 
@@ -138,7 +138,7 @@ Response conventions: 201 registration; 200 login/read/update; 400 invalid input
 
 Windows: `.\mvnw.cmd -B -ntp clean verify`.
 
-The test configuration defaults to disposable in-memory H2 and test-only accounts. Run tests only in an isolated environment without inherited database configuration or real credentials. It covers registration/login, role and ownership boundaries, forbidden public privilege assignment, signed token validation, disabled users with existing tokens, malformed input, concurrent duplicate signup, secure startup, and explicit admin provisioning including safe handling of existing accounts.
+Spring integration tests import an explicit disposable in-memory H2 data source, not an environment-configured connection. A regression checks that overridden JDBC URLs cannot redirect this test data source. Use an isolated test environment without real credentials. It covers registration/login, role and ownership boundaries, forbidden public privilege assignment, signed token validation, disabled users with existing tokens, malformed input, concurrent duplicate signup, secure startup, and explicit admin provisioning including safe handling of existing accounts.
 
 CI runs these tests, packages the application, builds a non-root runtime container, and exercises the running container with a disposable HTTP smoke test. No real credentials are stored in workflows.
 
@@ -149,6 +149,8 @@ CI runs these tests, packages the application, builds a non-root runtime contain
 | Authorized admin grants, then revokes MODERATOR | Existing bearer token gains, then loses access on the next request |
 | Concurrent duplicate signup | Exactly one account; conflicting write rejected |
 | Disabled account carrying a valid token | Authentication denied |
+| Recreated account or legacy token without credential binding | Old token rejected; new login works |
+| External JDBC URL override in Spring integration tests | Explicit in-memory H2 connection remains in use |
 
 The [HTTP smoke script](scripts/smoke-test.py) exercises a disposable bootstrapped local instance. Never use it against a non-disposable service, because it creates accounts and changes roles.
 

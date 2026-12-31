@@ -1,5 +1,6 @@
 package common_login.module.controller;
 
+import common_login.module.config.DisposableTestDatabase;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -19,7 +20,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import(TestAccounts.class)
+@Import({TestAccounts.class, DisposableTestDatabase.class})
 class RoleBasedAccessIntegrationTest {
 
 	@Autowired

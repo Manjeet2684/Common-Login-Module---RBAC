@@ -12,6 +12,7 @@ import common_login.module.repository.UserRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 @SpringBootTest(properties = {
@@ -20,6 +21,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 		"app.bootstrap.admin-email=owner@example.invalid",
 		"app.bootstrap.admin-password=TestOnlyPassword123!"
 })
+@Import(DisposableTestDatabase.class)
 class BootstrapAdminIntegrationTest {
 	@Autowired UserRepository repository;
 	@Autowired PasswordEncoder encoder;

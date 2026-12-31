@@ -1,5 +1,6 @@
 package common_login.module.controller;
 
+import common_login.module.config.DisposableTestDatabase;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.notNullValue;
@@ -23,7 +24,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import(TestAccounts.class)
+@Import({TestAccounts.class, DisposableTestDatabase.class})
 class AuthControllerIntegrationTest {
 
 	@Autowired

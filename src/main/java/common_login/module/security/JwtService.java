@@ -1,12 +1,17 @@
 package common_login.module.security;
 
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
 import java.util.Base64;
 import java.util.Date;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+import javax.crypto.Mac;
 import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
 
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -14,6 +19,7 @@ import org.springframework.stereotype.Service;
 
 import common_login.module.config.JwtProperties;
 import common_login.module.domain.Role;
+import common_login.module.domain.User;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.ExpiredJwtException;
 import io.jsonwebtoken.JwtException;
@@ -49,6 +55,7 @@ public class JwtService {
 				.issuedAt(now)
 				.expiration(expiry)
 				.claim("roles", roles)
+				.claim("accountBinding", accountBinding(userDetails))
 				.signWith(secretKey)
 				.compact();
 	}
@@ -72,11 +79,38 @@ public class JwtService {
 
 	public boolean isTokenValid(String token, UserDetails userDetails) {
 		try {
-			String username = extractUsername(token);
-			return username.equals(userDetails.getUsername()) && isAccountUsable(userDetails);
+			Claims claims = parseClaims(token);
+			String binding = claims.get("accountBinding", String.class);
+			return claims.getSubject().equals(userDetails.getUsername()) && isAccountUsable(userDetails)
+					&& binding != null && MessageDigest.isEqual(binding.getBytes(StandardCharsets.UTF_8),
+							accountBinding(userDetails).getBytes(StandardCharsets.UTF_8));
 		}
 		catch (JwtException | IllegalArgumentException ex) {
 			return false;
+		}
+	}
+
+	/**
+	 * Bind the token to the account's current credential. A recreated account
+	 * receives a fresh BCrypt salt even if the username, numeric ID and password
+	 * are reused. Keep the stored password hash out of the JWT itself.
+	 */
+	private String accountBinding(UserDetails userDetails) {
+		if (userDetails.getPassword() == null || userDetails.getPassword().isBlank()) {
+			throw new IllegalArgumentException("Account credential is required");
+		}
+		try {
+			Mac mac = Mac.getInstance("HmacSHA256");
+			mac.init(new SecretKeySpec(secretKey.getEncoded(), "HmacSHA256"));
+			mac.update("common-login-module:account-binding:v1\0".getBytes(StandardCharsets.UTF_8));
+			String id = userDetails instanceof User user ? String.valueOf(user.getId()) : "";
+			mac.update(id.getBytes(StandardCharsets.UTF_8));
+			mac.update((byte) 0);
+			return Base64.getUrlEncoder().withoutPadding().encodeToString(
+					mac.doFinal(userDetails.getPassword().getBytes(StandardCharsets.UTF_8)));
+		}
+		catch (GeneralSecurityException ex) {
+			throw new IllegalStateException("Account binding algorithm unavailable", ex);
 		}
 	}
 

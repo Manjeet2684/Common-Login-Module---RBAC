@@ -1,5 +1,6 @@
 package common_login.module.controller;
 
+import common_login.module.config.DisposableTestDatabase;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -27,7 +28,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import(TestAccounts.class)
+@Import({TestAccounts.class, DisposableTestDatabase.class})
 class SecurityRegressionIntegrationTest {
 
 	@Autowired MockMvc mvc;
@@ -88,6 +89,22 @@ class SecurityRegressionIntegrationTest {
 						{"username":"disabled-user","password":"SafePassword123!"}
 						""")).andExpect(status().isUnauthorized())
 				.andExpect(jsonPath("$.message").value("Invalid username or password"));
+	}
+
+	@Test
+	void recreatedUsernameCannotAuthenticateWithPreviousAccountToken() throws Exception {
+		String name = "recreated-user";
+		var original = register(name);
+		String oldToken = original.get("accessToken").asString();
+		mvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + oldToken))
+				.andExpect(status().isOk());
+		repository.deleteById(original.get("userId").asLong());
+		repository.flush();
+		String newToken = register(name).get("accessToken").asString();
+		mvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + oldToken))
+				.andExpect(status().isUnauthorized());
+		mvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + newToken))
+				.andExpect(status().isOk());
 	}
 
 	@Test

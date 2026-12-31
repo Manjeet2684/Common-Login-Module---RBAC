@@ -1,5 +1,6 @@
 package common_login.module.service;
 
+import common_login.module.config.DisposableTestDatabase;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,6 +25,7 @@ import common_login.module.exception.ResourceNotFoundException;
 
 @SpringBootTest
 @Transactional
+@Import(DisposableTestDatabase.class)
 class AuthServiceTest {
 
 	@Autowired
