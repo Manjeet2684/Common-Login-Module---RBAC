@@ -126,11 +126,11 @@ Invoke-RestMethod -Uri "$base/api/auth/me" -Headers $headers
 
 Registering with `roles: ["ADMIN"]` or `["MODERATOR"]` is rejected with HTTP 400. An administrator can use `PUT /api/users/{id}/roles` with `{"roles":["MODERATOR"]}` to grant moderator access and `{"roles":["USER"]}` to revoke it. An administrator cannot create another ADMIN or modify an ADMIN account using this endpoint.
 
-Response conventions: 201 registration; 200 login/read/update; 400 invalid input (including known duplicate username/email); 401 authentication failure; 403 insufficient permission; 404 missing resource; 409 database integrity conflict (including a concurrent duplicate registration).
+Response conventions: 201 registration; 200 login/read/update; 400 invalid input (including known duplicate username/email); 401 authentication failure; 403 insufficient permission; 404 missing resource; 405 unsupported HTTP method (with `Allow` header); 406 unsupported response format (empty body); 409 database integrity conflict (including a concurrent duplicate registration); 415 unsupported request content type. These client errors are not reported as server failures.
 
 ## Tests
 
-**Recorded verification:** [GitHub Actions run 52966130799](https://github.com/Manjeet2684/Common-Login-Module---RBAC/actions/runs/52966130799) on commit `b6dd635` passed 42 tests (zero failures, errors or skips), Java 17 compilation, packaging, resolved runtime dependency inventory, container build and real HTTP smoke checks. This includes account-recreation, legacy-token, test-data-source, concurrent-role-update and disposable restart compatibility regressions. Results apply to the tested implementation, not a production-security guarantee.
+**Recorded verification:** [GitHub Actions run 52966395047](https://github.com/Manjeet2684/Common-Login-Module---RBAC/actions/runs/52966130799) on commit `66813fe` passed 42 tests (zero failures, errors or skips), Java 17 compilation, packaging, resolved runtime dependency inventory, container build and real HTTP smoke checks. This includes account-recreation, legacy-token, test-data-source, concurrent-role-update and disposable restart compatibility regressions. Results apply to the tested implementation, not a production-security guarantee.
 
 ```bash
 ./mvnw -B -ntp clean verify
@@ -148,6 +148,7 @@ CI runs these tests, packages the application, builds a non-root runtime contain
 | Unauthenticated / unauthorized admin access | HTTP 401 / 403 |
 | Authorized admin grants, then revokes MODERATOR | Existing bearer token gains, then loses access on the next request |
 | Concurrent duplicate signup | Exactly one account; conflicting write rejected |
+| Unsupported HTTP method / request media type / response format | 405 with `Allow` / 415 / 406 |
 | Disabled account carrying a valid token | Authentication denied |
 | Recreated account or legacy token without credential binding | Old token rejected; new login works |
 | External JDBC URL override in Spring integration tests | Explicit in-memory H2 connection remains in use |

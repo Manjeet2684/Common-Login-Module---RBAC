@@ -17,10 +17,10 @@ if parsed.scheme != "http" or parsed.hostname not in ("127.0.0.1", "localhost"):
     raise SystemExit("Smoke test requires a disposable local HTTP instance")
 
 
-def call(method, path, body=None, token=None):
-    headers = {"Accept": "application/json"}
+def call(method, path, body=None, token=None, *, accept="application/json", content_type="application/json"):
+    headers = {"Accept": accept}
     if body is not None:
-        headers["Content-Type"] = "application/json"
+        headers["Content-Type"] = content_type
     if token:
         headers["Authorization"] = "Bearer " + token
     req = Request(base.rstrip("/") + path,
@@ -71,6 +71,11 @@ token = expect("POST", "/api/auth/login", 200,
 expect("GET", "/api/auth/me", 401)
 me = expect("GET", "/api/auth/me", 200, token=token)
 assert me["username"] == name and "password" not in me
+assert expect("POST", "/api/auth/me", 405, token=token)["status"] == 405
+status, payload = call("POST", "/api/auth/login", {"username": name}, content_type="text/plain")
+assert status == 415 and payload["status"] == 415
+status, payload = call("GET", "/api/auth/me", token=token, accept="image/png")
+assert status == 406
 expect("GET", "/api/admin/dashboard", 403, token=token)
 expect("GET", "/api/admin/dashboard", 200, token=admin_token)
 expect("GET", "/api/moderator/reports", 403, token=token)
@@ -80,4 +85,4 @@ expect("PUT", route, 200, {"roles": ["MODERATOR"]}, admin_token)
 expect("GET", "/api/moderator/reports", 200, token=token)
 expect("PUT", route, 200, {"roles": ["USER"]}, admin_token)
 expect("GET", "/api/moderator/reports", 403, token=token)
-print("HTTP smoke passed: signup, login, authorization, profile redaction, role grant/revocation.")
+print("HTTP smoke passed: signup, login, authorization, profile redaction, role grant/revocation, HTTP error contracts.")
