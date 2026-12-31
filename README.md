@@ -2,7 +2,7 @@
 
 **A reusable REST authentication and authorization backend in Java and Spring Boot.**
 
-![Java 17](https://img.shields.io/badge/Java-17-ED8B00?style=flat-square) ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.1-6DB33F?style=flat-square) ![Spring Security](https://img.shields.io/badge/Spring%20Security-RBAC-2E7D32?style=flat-square) ![H2](https://img.shields.io/badge/Database-H2%20demo-506784?style=flat-square)
+![Java 17](https://img.shields.io/badge/Java-17-ED8B00?style=flat-square) ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.1.4-6DB33F?style=flat-square) ![Spring Security](https://img.shields.io/badge/Spring%20Security-RBAC-2E7D32?style=flat-square) ![H2](https://img.shields.io/badge/Database-H2%20demo-506784?style=flat-square)
 
 > Authentication proves who is calling; authorization determines what the caller can do. This project demonstrates both, with current database-backed roles rather than trusting role data supplied by a client.
 
@@ -21,7 +21,7 @@
 
 ## Stack
 
-Java 17 · Spring Boot 4.1 · Spring Security · Spring Data JPA/Hibernate · JJWT · H2 · Maven · JUnit · MockMvc
+Java 17 · Spring Boot 4.1.4 · Spring Security · Spring Data JPA/Hibernate · JJWT · H2 · Maven · JUnit · MockMvc
 
 ## Architecture
 
@@ -42,7 +42,7 @@ The diagram is based on the implemented Spring Security filter, controllers, ser
 1. **Register or log in:** registration accepts only `USER`; login authenticates against the stored BCrypt hash. Each successful request returns a signed, expiring bearer token.
 2. **Call a protected endpoint:** the filter verifies the token, loads the current account by username and checks an account binding derived from its current credential. Disabled accounts, stale tokens from recreated accounts and legacy tokens without the binding cannot authenticate. The credential hash itself is never included in the JWT.
 3. **Authorize:** Spring Security uses fresh database authorities and method-level access rules, including ownership checks. JWT role claims are informational, not the authorization source.
-4. **Change a role:** an administrator can grant or revoke `MODERATOR` on a non-admin account. The next authenticated request uses the updated roles, including requests carrying an existing token.
+4. **Change a role:** an administrator can grant or revoke `MODERATOR` on a non-admin account. A transaction-scoped user-row lock serializes simultaneous writes to that account's role collection. The next authenticated request uses the committed roles, including requests carrying an existing token.
 
 ### Database model
 
@@ -130,7 +130,7 @@ Response conventions: 201 registration; 200 login/read/update; 400 invalid input
 
 ## Tests
 
-**Recorded verification:** [GitHub Actions run 52956478693](https://github.com/Manjeet2684/Common-Login-Module---RBAC/actions/runs/52956478693) on commit `52226d2` passed 40 tests (zero failures, errors or skips), Java 17 compilation, packaging, container build and real HTTP smoke checks. This includes new recreated-account, legacy-token and test-data-source regressions. The result applies to that specific implementation, not a guarantee of production security.
+**Recorded verification:** [GitHub Actions run 52966130799](https://github.com/Manjeet2684/Common-Login-Module---RBAC/actions/runs/52966130799) on commit `b6dd635` passed 42 tests (zero failures, errors or skips), Java 17 compilation, packaging, resolved runtime dependency inventory, container build and real HTTP smoke checks. This includes account-recreation, legacy-token, test-data-source, concurrent-role-update and disposable restart compatibility regressions. Results apply to the tested implementation, not a production-security guarantee.
 
 ```bash
 ./mvnw -B -ntp clean verify
@@ -138,7 +138,7 @@ Response conventions: 201 registration; 200 login/read/update; 400 invalid input
 
 Windows: `.\mvnw.cmd -B -ntp clean verify`.
 
-Spring integration tests import an explicit disposable in-memory H2 data source, not an environment-configured connection. A regression checks that overridden JDBC URLs cannot redirect this test data source. Use an isolated test environment without real credentials. It covers registration/login, role and ownership boundaries, forbidden public privilege assignment, signed token validation, disabled users with existing tokens, malformed input, concurrent duplicate signup, secure startup, and explicit admin provisioning including safe handling of existing accounts.
+Spring integration tests import an explicit disposable in-memory H2 data source, not an environment-configured connection. A regression checks that overridden JDBC URLs cannot redirect this test data source. Use an isolated test environment without real credentials. It covers registration/login, role and ownership boundaries, forbidden public privilege assignment, signed token validation, disabled users with existing tokens, malformed input, concurrent duplicate signup, secure startup, and explicit admin provisioning including safe handling of existing accounts. The disposable restart fixture uses the unchanged `users`/`user_roles` mapping, verifies a pre-existing account's ID/credential/roles survive two application starts and rejects the old token format; it is not a migration test against an actual historical binary or live database.
 
 CI runs these tests, packages the application, builds a non-root runtime container, and exercises the running container with a disposable HTTP smoke test. No real credentials are stored in workflows.
 
@@ -151,6 +151,12 @@ CI runs these tests, packages the application, builds a non-root runtime contain
 | Disabled account carrying a valid token | Authentication denied |
 | Recreated account or legacy token without credential binding | Old token rejected; new login works |
 | External JDBC URL override in Spring integration tests | Explicit in-memory H2 connection remains in use |
+| Eight simultaneous admin grant/revoke rounds across both initial role states | Both writes succeed; role rows remain coherent and unique; subsequent revoke denies access |
+| Existing account in a shared disposable H2 restart fixture | ID, password hash and roles retained; legacy token rejected; fresh login succeeds |
+
+### Dependency verification
+
+Spring Boot 4.1.4 follows the [December 2026 security patch release](https://spring.io/blog/2026/12/17/spring-boot-4-1-4-available-now/). The CI runtime tree confirms Spring Security 7.1.4, Spring Framework 7.0.12, Tomcat 11.0.30 and the same-line Jackson BOM overrides **2.21.10** and **3.1.10**. The Jackson overrides address vendor-listed JSON parser and databind issues ([2.x release notes](https://github.com/FasterXML/jackson/wiki/Jackson-Release-2.21.10), [3.x release notes](https://github.com/FasterXML/jackson/wiki/Jackson-Release-3.1.10)). Run `./mvnw -B -ntp dependency:tree -Dscope=runtime` to inspect the actual runtime versions. This targeted advisory check is not an exhaustive vulnerability scan; review the dependency inventory periodically and before any production use.
 
 The [HTTP smoke script](scripts/smoke-test.py) exercises a disposable bootstrapped local instance. Never use it against a non-disposable service, because it creates accounts and changes roles.
 
@@ -168,7 +174,7 @@ Pass the optional bootstrap variables as additional `-e VARIABLE_NAME` flags if 
 
 ## Security boundaries and limitations
 
-**Release gate:** PR #1 remains under review. Targeted account-recreation and JDBC-override regressions passed, but do not deploy or merge from CI alone. A persistent-database migration review, concurrent role-update tests, dependency review, deployment-specific account lifecycle controls and operator approval remain necessary.
+**Release gate:** PR #1 remains unmerged pending repository-owner approval. The targeted demo regressions, same-user concurrency fix, dependency patch checks and disposable restart fixture passed. Production deployment would additionally require actual persistent-database migration and privileged-account review, ongoing vulnerability scanning, deployment-specific account lifecycle controls and operator approval.
 
 - Use HTTPS outside local development, a strong secret stored in a secret manager, database backups and managed schema migrations before real deployment.
 - Default H2 storage is intentionally ephemeral; tests do not claim PostgreSQL/MySQL compatibility.
