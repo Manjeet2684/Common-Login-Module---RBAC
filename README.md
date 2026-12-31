@@ -1,6 +1,14 @@
-# Common Login Module — RBAC
+# Common Login Module | RBAC
 
-A reusable Java/Spring Boot REST authentication service with JWT access tokens, BCrypt password hashing, and role-based access control (RBAC). It demonstrates a common backend problem: verifying identity, protecting resources, and granting permissions without trusting roles supplied by a client.
+**A reusable REST authentication and authorization backend in Java and Spring Boot.**
+
+![Java 17](https://img.shields.io/badge/Java-17-ED8B00?style=flat-square) ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.1-6DB33F?style=flat-square) ![Spring Security](https://img.shields.io/badge/Spring%20Security-RBAC-2E7D32?style=flat-square) ![H2](https://img.shields.io/badge/Database-H2%20demo-506784?style=flat-square)
+
+> Authentication proves who is calling; authorization determines what the caller can do. This project demonstrates both, with current database-backed roles rather than trusting role data supplied by a client.
+
+[Architecture](#architecture) · [API access](#role-and-endpoint-matrix) · [Run locally](#run-locally) · [Tests](#tests) · [Security boundaries](#security-boundaries-and-limitations)
+
+**Review status:** This README describes the unmerged hardening branch in [PR #1](https://github.com/Manjeet2684/Common-Login-Module---RBAC/pull/1), not the original `main`. It is a local portfolio demo, not a production identity provider.
 
 ## What it does
 
@@ -17,18 +25,28 @@ Java 17 · Spring Boot 4.1 · Spring Security · Spring Data JPA/Hibernate · JJ
 
 ## Architecture
 
-```mermaid
-flowchart LR
-    Client["API client"] --> Filter["Spring Security / JWT filter"]
-    Filter --> Controllers["REST controllers"]
-    Controllers --> Service["Auth and user service"]
-    Service --> Repo["JPA repository"]
-    Filter --> Repo
-    Repo --> DB[("Database")]
-    Service --> JWT["JWT signing / BCrypt"]
-```
+![Request flow and database model: REST client, JWT filter, current account roles, method-level authorization, AuthService, JPA and H2; users to user_roles](docs/assets/auth-flow-data-model.svg)
 
-The JWT establishes identity; current database roles determine authorization. Role claims in a token are informational and may become stale.
+The diagram is based on the implemented Spring Security filter, controllers, service and JPA entity; it is not a deployment diagram or an application screenshot.
+
+| Layer | Responsibility |
+| --- | --- |
+| [SecurityConfig](src/main/java/common_login/module/config/SecurityConfig.java) | Stateless request authentication, JSON errors and endpoint security |
+| [JwtAuthenticationFilter](src/main/java/common_login/module/security/JwtAuthenticationFilter.java) / [JwtService](src/main/java/common_login/module/security/JwtService.java) | Signed access tokens, issuer/expiry validation, current account lookup |
+| [AuthController](src/main/java/common_login/module/controller/AuthController.java) / [UserController](src/main/java/common_login/module/controller/UserController.java) | Public auth endpoints, protected resources, role and ownership checks |
+| [AuthService](src/main/java/common_login/module/service/AuthService.java) | Validate registration, hash passwords, issue tokens, update permitted roles |
+| [User](src/main/java/common_login/module/domain/User.java) / [DataInitializer](src/main/java/common_login/module/config/DataInitializer.java) | JPA user/role mapping; opt-in initial administrator |
+
+### Request lifecycle
+
+1. **Register or log in:** registration accepts only `USER`; login authenticates against the stored BCrypt hash. Each successful request returns a signed, expiring bearer token.
+2. **Call a protected endpoint:** the filter verifies the token and loads the current account by username. Disabled accounts cannot authenticate.
+3. **Authorize:** Spring Security uses fresh database authorities and method-level access rules, including ownership checks. JWT role claims are informational, not the authorization source.
+4. **Change a role:** an administrator can grant or revoke `MODERATOR` on a non-admin account. The next authenticated request uses the updated roles, including requests carrying an existing token.
+
+### Database model
+
+The JPA mapping uses `users` with a unique username and email, and a `user_roles` element collection with a user reference and string-valued role. Roles are an enum, not a separate entity or configurable permissions table. The database contains a password hash, not plaintext passwords; the profile response DTO omits the hash.
 
 ## Role and endpoint matrix
 
@@ -48,7 +66,7 @@ The JWT establishes identity; current database roles determine authorization. Ro
 Requirements: JDK 17+, Git, Internet access for the first Maven dependency download. No separate Maven installation is required.
 
 ```powershell
-git clone https://github.com/Manjeet2684/Common-Login-Module---RBAC.git
+git clone --branch portfolio/rbac-hardening-20261227 https://github.com/Manjeet2684/Common-Login-Module---RBAC.git
 cd Common-Login-Module---RBAC
 $bytes = New-Object byte[] 32
 $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
@@ -65,7 +83,7 @@ export APP_JWT_SECRET="$(openssl rand -base64 32)"
 ./mvnw spring-boot:run
 ```
 
-API base URL: `http://localhost:8080`. The default H2 database is in memory; restarting the application discards users and roles. There is no public H2 console and no pre-created privileged account.
+For macOS/Linux, clone the same review branch first. API base URL: `http://localhost:8080`. The default H2 database is in memory; restarting the application discards users and roles. Use a fresh signing secret for each new disposable database; discard tokens from earlier demo sessions. There is no public H2 console and no pre-created privileged account.
 
 ### Opt-in initial administrator
 
@@ -112,15 +130,27 @@ Response conventions: 201 registration; 200 login/read/update; 400 invalid input
 
 ## Tests
 
+**Recorded verification:** [GitHub Actions run 52081004621](https://github.com/Manjeet2684/Common-Login-Module---RBAC/actions/runs/52081004621) on hardening commit `8112e6b` passed 36 tests, packaging, container build and HTTP smoke checks. That result applies to that specific commit, not a promise of future security or test results.
+
 ```bash
 ./mvnw -B -ntp clean verify
 ```
 
 Windows: `.\mvnw.cmd -B -ntp clean verify`.
 
-The test suite uses isolated, in-memory H2 databases and test-only accounts. It covers registration/login, role and ownership boundaries, forbidden public privilege assignment, signed token validation, disabled users with existing tokens, malformed input, concurrent duplicate signup, secure startup, and explicit admin provisioning including safe handling of existing accounts.
+The test configuration defaults to disposable in-memory H2 and test-only accounts. Run tests only in an isolated environment without inherited database configuration or real credentials. It covers registration/login, role and ownership boundaries, forbidden public privilege assignment, signed token validation, disabled users with existing tokens, malformed input, concurrent duplicate signup, secure startup, and explicit admin provisioning including safe handling of existing accounts.
 
 CI runs these tests, packages the application, builds a non-root runtime container, and exercises the running container with a disposable HTTP smoke test. No real credentials are stored in workflows.
+
+| Regression scenario | Expected behavior |
+| --- | --- |
+| Public signup requests ADMIN or MODERATOR | HTTP 400 |
+| Unauthenticated / unauthorized admin access | HTTP 401 / 403 |
+| Authorized admin grants, then revokes MODERATOR | Existing bearer token gains, then loses access on the next request |
+| Concurrent duplicate signup | Exactly one account; conflicting write rejected |
+| Disabled account carrying a valid token | Authentication denied |
+
+The [HTTP smoke script](scripts/smoke-test.py) exercises a disposable bootstrapped local instance. Never use it against a non-disposable service, because it creates accounts and changes roles.
 
 ### Docker (local disposable demo)
 
@@ -135,6 +165,8 @@ docker run --rm -p 127.0.0.1:8080:8080 -e APP_JWT_SECRET common-login-rbac:local
 Pass the optional bootstrap variables as additional `-e VARIABLE_NAME` flags if you need an administrator.
 
 ## Security boundaries and limitations
+
+**Release gate:** PR #1 remains under review. Do not deploy or merge based on the earlier CI result alone; account lifecycle, database isolation, dependency review and concurrent role updates need further verification.
 
 - Use HTTPS outside local development, a strong secret stored in a secret manager, database backups and managed schema migrations before real deployment.
 - Default H2 storage is intentionally ephemeral; tests do not claim PostgreSQL/MySQL compatibility.
